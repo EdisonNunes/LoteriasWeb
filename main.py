@@ -7,7 +7,7 @@ import streamlit as st
 import random
 import requests
 from pathlib import Path
-#import pandas as pd
+import pandas as pd
 import openpyxl
 import os
 import glob
@@ -18,8 +18,8 @@ from Funcoes import *
 from styles import inject_css
 
 TOTAL_LINHAS_PRECALCULADAS = {
-    1: 24 * 100000 + 65099,  # tipo 1: LotoFácil
-    3: 16 * 100000 + 6651    # tipo 3: Dia de Sorte
+    1: 16 * 100000 + 65099,  # tipo 1: LotoFácil
+    3: 24 * 100000 + 6651    # tipo 3: Dia de Sorte
 }
 
 # ----- Funções utilitárias -----
@@ -82,22 +82,32 @@ def sorteio_orientado(tipo, qtd, total_linhas=None):
         if tipo == 2:
             return None, None  # MegaSena não tem base de combinações
 
-        nome_arquivo = f'Combina_{tipo}_{qtd}.xlsx'
-        caminho_arquivo = os.path.join('Combinações', nome_arquivo)
-
-        if not os.path.exists(caminho_arquivo):
-            return None, None
-
         if total_linhas is None:
-            return None, None  # evita depender de contagem dinâmica
+             return None, None  # evita depender de contagem dinâmica
 
+        # linha_aleatoria = random.randint(0, total_linhas - 1)
         linha_aleatoria = random.randint(0, total_linhas - 1)
+        planilha, linha = divmod(linha_aleatoria,100000)
+        nome_arquivo = 'Combina_' + str(planilha+1).zfill(3) + '.xlsx'
+        # caminho_arquivo = os.path.join('Combinacoes', nome_arquivo)
+        if tipo == 1:
+            caminho_arquivo = os.path.join('Combinacoes','LotoFacil', nome_arquivo)
+        if tipo == 3:
+            caminho_arquivo = os.path.join('Combinacoes','DiaSorte', nome_arquivo)
+        
+        if linha < 2:
+            linha = 2
 
-        df = pd.read_excel(caminho_arquivo, skiprows=linha_aleatoria, nrows=1, engine="openpyxl")
+        df = pd.read_excel(caminho_arquivo, skiprows=linha-2, nrows=1, engine="openpyxl")
         numeros = df.iloc[0].tolist()
         numeros = [int(n) for n in numeros if pd.notna(n)]
-
-        return numeros, total_linhas
+        #print('numeros : ',numeros)
+        formatado = f"{linha_aleatoria:,}"
+        # Troca a vírgula pelo ponto para formato brasileiro
+        formatado = formatado.replace(",", ".")
+        # print('formatado : ',formatado)
+        return numeros, formatado
+    
     except Exception as e:
         print("Erro no sorteio orientado:", e)
         return None, None
@@ -248,19 +258,14 @@ with tab1:
 
         #with st.spinner("Processando sorteio...", show_time=True):
         with st.spinner("Processando sorteio..."):
-            inicio_total = time.time()
-            # numeros, tempo_real = sorteio_orientado(tipo, qtd)
-            numeros, _ = sorteio_orientado(tipo, qtd, total_linhas=TOTAL_LINHAS_PRECALCULADAS.get(tipo))
-            fim_total = time.time()
-            tempo_total = fim_total - inicio_total
-
-            if numeros:
-                msg_placeholder.success("Sorteio orientado por base de combinações:")
+            if (int(tipo) ==1 and int(qtd) == 15) or (int(tipo) ==3 and int(qtd) == 7):
+                numeros, aposta = sorteio_orientado(tipo, qtd, total_linhas=TOTAL_LINHAS_PRECALCULADAS.get(tipo))
+                bolas_placeholder.markdown(f"### 🎯 Números sorteados  👉  Combinação  {aposta}")
+                # msg_placeholder.success("Sorteio orientado por base de combinações:")
             else:
                 numeros = gerar_numeros_simples(tipo, qtd)
-                tempo_total = fim_total - inicio_total  # atualiza tempo para o sorteio aleatório
+                bolas_placeholder.markdown("### 🎯 Números sorteados:")
 
-            bolas_placeholder.markdown("### 🎯 Números sorteados:")
             mostrar_bolas_com_imagem(numeros)
 
             # Sorteio do mês se for Dia de Sorte
@@ -268,16 +273,6 @@ with tab1:
                 mes_sorteado = random.randint(1, 12)
                 mes_nome = MES[mes_sorteado - 1]
                 mes_placeholder.success(f"📅 Mês da Sorte sorteado\n###### :point_right: {mes_nome}")
-
-
-            minutos = int(tempo_total // 60)
-            segundos = int(tempo_total % 60)
-            if minutos > 0:
-                tempo_placeholder.info(f"⏱️ Tempo total do sorteio: {minutos} minuto(s) e {segundos} segundo(s)")
-
-
-            # Salva tempo para estimativa futura (por tipo)
-            st.session_state.tempos_anteriores[tipo] = tempo_total
 
 
 with tab2:
@@ -303,7 +298,7 @@ with tab2:
 
     container = st.container(border=False)
     with container:
-            col1, col2, col3 = st.columns([1, 1, 1])
+            col1, col2, col3 = st.columns([1,1, 1])
             with col1:
                 num = st.number_input(
                     "Número do concurso",
@@ -313,7 +308,11 @@ with tab2:
                     value=int(ultimo_concurso),
                     format="%d"
                 )
-    
+            # with col2:
+            #     st.markdown(f'<div style="text-align: left; color: lightgray;"><h5>Data do Sorteio</h5></div>', unsafe_allow_html=True)
+            #     texto = f'👉 {resultado['dataApuracao']}'
+            #     st.markdown(f'<div style="text-align: left; color: lightgray;"><h5>{texto}</h5></div>', unsafe_allow_html=True)
+
 
     if st.button("📌 Mostrar resultado do concurso"):
         try:
