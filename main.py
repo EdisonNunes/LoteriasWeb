@@ -130,7 +130,7 @@ def formatar_premio(premio):
 
         valor_formatado = f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         ganhadores_formatado = f"{ganhadores:,.0f}".replace(",", ".")
-        linha = f"{ganhadores_formatado:>12} Ganhador(es) com {desc:<12}   Valor : {valor_formatado}"
+        linha = f"{ganhadores_formatado:>13} Ganhador(es) com {desc:<12}   Valor : {valor_formatado}"
         return linha
     except Exception as e:
         return f"Erro ao formatar: {e}"
