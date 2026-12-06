@@ -2,7 +2,6 @@
 base='dark'
 
 [server]
-enableXsrfProtection = false
 
 [browser]
 gatherUsageStats = false
