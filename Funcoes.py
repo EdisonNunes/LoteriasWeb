@@ -1,6 +1,8 @@
+import json
 import os
 import re
 import time
+from math import comb
 
 import requests
 from bs4 import BeautifulSoup
@@ -31,8 +33,15 @@ headers = {
 dic_dados = {}
 
 # ------------------------------------------------------------------ #
-# Probabilidades fixas (nao mudam de concurso para concurso)
+# Preco base: unico dado que muda quando a CAIXA reajusta a tabela.
+# Todos os outros saem de C(quantidade, dezenas sorteadas).
 # ------------------------------------------------------------------ #
+MINIMO_POR_TIPO = {1: 15, 2: 6, 3: 7}
+
+PRECOS_BASE_REFERENCIA = {1: 3.50, 2: 6.00, 3: 2.50}
+
+CAMINHO_PRECOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "precos.json")
+
 PROBABILIDADES = {
     1: ["1 em 3.268.760", "1 em 204.298", "1 em 24.035",
         "1 em 4.006", "1 em 843", "1 em 211"],
@@ -71,30 +80,27 @@ def _celulas(tr):
 
 
 def _quantidade(celula):
-    """Devolve a quantidade de numeros de uma celula, se houver.
-
-    Aceita '15' e tambem '15 números' ou '7 números + 1 Mês de Sorte'.
-    """
+    """Quantidade de numeros de uma celula: '15', '15 números' ou '7 números + 1 Mês de Sorte'."""
     if RE_SO_NUMERO.fullmatch(celula):
         qtd = int(celula)
         return str(qtd) if qtd in QTDS_VALIDAS else None
 
-    encontrado = RE_NUMEROS.match(celula)
-    if encontrado:
-        qtd = int(encontrado.group(1))
+    achado = RE_NUMEROS.match(celula)
+    if achado:
+        qtd = int(achado.group(1))
         return str(qtd) if qtd in QTDS_VALIDAS else None
 
     return None
 
 
 def _valor(celula):
-    """Devolve o valor monetario de uma celula, se houver."""
-    encontrado = RE_VALOR.search(celula)
-    return " ".join(encontrado.group(0).split()) if encontrado else None
+    """Valor monetario de uma celula, se houver."""
+    achado = RE_VALOR.search(celula)
+    return " ".join(achado.group(0).split()) if achado else None
 
 
 def _par_da_linha(tr):
-    """Devolve (quantidade, valor) de uma linha, ou (None, None)."""
+    """(quantidade, valor) de uma linha da tabela."""
     celulas = _celulas(tr)
     if not celulas:
         return None, None
@@ -111,9 +117,8 @@ def _tabela_de_precos(site):
     for tab in site.find_all("table"):
         texto_tabela = _limpa(tab.get_text(" ", strip=True)).lower()
 
-        # tabela de boloes usa os mesmos numeros e valores em R$: fica de fora
         if "cota" in texto_tabela:
-            continue
+            continue  # tabela de boloes
 
         pontos = 0
         if "valor de aposta" in texto_tabela:
@@ -135,7 +140,7 @@ def _tabela_de_precos(site):
 
 
 def _extrai_precos(site):
-    """Devolve {quantidade_de_numeros: 'R$ xx,xx'} lido da tabela de precos."""
+    """{quantidade: 'R$ xx,xx'} lido da tabela de precos da pagina."""
     tab = _tabela_de_precos(site)
     if tab is None:
         return {}
@@ -149,43 +154,6 @@ def _extrai_precos(site):
     return precos
 
 
-def _preenche_precos(tipo, site):
-    """Grava os precos em dic_dados e devolve as quantidades nao encontradas."""
-    precos = _extrai_precos(site)
-
-    if not precos:
-        resumo = []
-        for indice, tab in enumerate(site.find_all("table")):
-            linhas = tab.find_all("tr")
-            amostra = " // ".join(" | ".join(_celulas(tr)[:8]) for tr in linhas[:3])
-            resumo.append(f"[{indice}] {len(linhas)} linhas: {amostra}")
-
-        raise RuntimeError(
-            f"Tabela de precos nao localizada (tipo {tipo}). "
-            f"Tabelas na pagina: {len(site.find_all('table'))} ==> "
-            + " ~~~~ ".join(resumo)
-        )
-
-    opcoes_tipo = OPCOES_POR_TIPO[tipo]
-    probabilidades = PROBABILIDADES[tipo]
-    faltando = []
-
-    for posicao, qtd in enumerate(opcoes_tipo):
-        valor = precos.get(qtd)
-        if not valor:
-            faltando.append(qtd)
-            continue
-
-        if posicao < len(probabilidades):
-            probabilidade = probabilidades[posicao]
-        else:
-            probabilidade = "N/D"
-
-        dic_dados[f"{tipo}_{qtd}"] = [valor, probabilidade]
-
-    return faltando
-
-
 def _baixa_html(url):
     requisicao = requests.get(url, headers=headers, timeout=30)
     requisicao.raise_for_status()
@@ -196,49 +164,81 @@ def _baixa_html(url):
     return BeautifulSoup(requisicao.text, "html.parser")
 
 
-def BuscaPrecoLotoFacil(url):
-    return _preenche_precos(1, _baixa_html(url))
+def formata_reais(valor):
+    return "R$ " + f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def BuscaPrecoMegaSena(url):
-    return _preenche_precos(2, _baixa_html(url))
+def precos_derivados(tipo, preco_base):
+    """Todos os precos da modalidade a partir do preco da aposta minima."""
+    k = MINIMO_POR_TIPO[tipo]
+    return {qtd: formata_reais(preco_base * comb(int(qtd), k))
+            for qtd in OPCOES_POR_TIPO[tipo]}
 
 
-def BuscaPrecoDiaDeSorte(url):
-    return _preenche_precos(3, _baixa_html(url))
+def carrega_precos_base(caminho_json=None):
+    """{tipo: preco_base} lido de precos.json."""
+    caminho_json = caminho_json or CAMINHO_PRECOS
+    try:
+        with open(caminho_json, encoding="utf-8") as arquivo:
+            bruto = json.load(arquivo)
+        return {int(tipo): float(valor) for tipo, valor in bruto.get("bases", {}).items()}
+    except FileNotFoundError:
+        print(f"[precos] {caminho_json} nao encontrado; usando referencia interna")
+    except Exception as e:
+        print(f"[precos] erro ao ler {caminho_json}: {e}")
+
+    return {}
 
 
-def ConstroiDicionario(intervalo=1.0):
-    """Le as tres paginas da CAIXA. Devolve {} se tudo der certo."""
+def precos_atualizado_em(caminho_json=None):
+    """Data gravada em precos.json, para exibir na tela."""
+    caminho_json = caminho_json or CAMINHO_PRECOS
+    try:
+        with open(caminho_json, encoding="utf-8") as arquivo:
+            return json.load(arquivo).get("atualizado_em")
+    except Exception:
+        return None
+
+
+def ConstroiDicionario(conferir=False, intervalo=1.0):
+    """Monta dic_dados a partir do preco base de cada modalidade.
+
+    conferir=True consulta o portal e avisa se algum preco divergir.
+    Sem acesso ao portal, nada quebra: os valores derivados continuam valendo.
+    """
+    bases = carrega_precos_base()
+
     alvos = [
-        ("LotoFacil", r"https://loterias.caixa.gov.br/Paginas/Lotofacil.aspx",
-         BuscaPrecoLotoFacil),
-        ("MegaSena", r"https://loterias.caixa.gov.br/Paginas/Mega-Sena.aspx",
-         BuscaPrecoMegaSena),
-        ("Dia de Sorte", r"https://loterias.caixa.gov.br/Paginas/Dia-de-Sorte.aspx",
-         BuscaPrecoDiaDeSorte),
+        ("LotoFacil", 1, r"https://loterias.caixa.gov.br/Paginas/Lotofacil.aspx"),
+        ("MegaSena", 2, r"https://loterias.caixa.gov.br/Paginas/Mega-Sena.aspx"),
+        ("Dia de Sorte", 3, r"https://loterias.caixa.gov.br/Paginas/Dia-de-Sorte.aspx"),
     ]
 
     erros = {}
 
-    for nome, url, funcao in alvos:
-        for tentativa in (1, 2, 3):
-            try:
-                faltando = funcao(url)
-                if faltando:
-                    erros[nome] = "precos nao encontrados para: " + ", ".join(faltando)
-                break
-            except Exception as e:
-                if tentativa == 3:
-                    erros[nome] = str(e)
-                    print(f"[ConstroiDicionario] {nome}: {e}")
-                else:
-                    time.sleep(intervalo * tentativa)
+    for nome, tipo, url in alvos:
+        preco_base = bases.get(tipo, PRECOS_BASE_REFERENCIA[tipo])
+        precos = precos_derivados(tipo, preco_base)
+        probabilidades = PROBABILIDADES[tipo]
+
+        for posicao, qtd in enumerate(OPCOES_POR_TIPO[tipo]):
+            probabilidade = probabilidades[posicao] if posicao < len(probabilidades) else "N/D"
+            dic_dados[f"{tipo}_{qtd}"] = [precos[qtd], probabilidade]
+
+        if not conferir:
+            continue
+
+        try:
+            lidos = _extrai_precos(_baixa_html(url))
+            divergentes = [q for q in precos if lidos.get(q) and lidos[q] != precos[q]]
+            if divergentes:
+                erros[nome] = "precos divergentes em: " + ", ".join(divergentes)
+        except Exception as e:
+            erros[nome] = f"nao foi possivel conferir: {e}"
 
         time.sleep(intervalo)
 
     return erros
-
 
 def PegaNoJogos(tipo):
     if tipo == 1:

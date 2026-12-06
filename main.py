@@ -183,6 +183,10 @@ if not st.session_state.get("precos_carregados", False):
     st.session_state.dic_dados = dic_dados.copy()
     st.session_state.precos_carregados = True
 
+    atualizado_em = precos_atualizado_em()
+    if atualizado_em:
+        st.caption(f"Tabela de preços: referência de {atualizado_em}")
+        
     if erros_precos:
         st.warning(
             "Não foi possível ler a tabela de preços da CAIXA para: "
