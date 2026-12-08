@@ -140,23 +140,29 @@ def mostrar_faixas_premiacao(lista_rateio):
         st.markdown(f"- {texto}")
 
 
-def obter_resultado_api(tipo, concurso=None):
+def obter_resultado_api(tipo, concurso=None, silencioso=True):
+    """Consulta a API da CAIXA.
+    silencioso=True (padrão): devolve {} em caso de falha.
+    silencioso=False: levanta a exceção com o motivo real (status HTTP, timeout).
+    """
     url_map = {
         1: "https://servicebus2.caixa.gov.br/portaldeloterias/api/lotofacil",
         2: "https://servicebus2.caixa.gov.br/portaldeloterias/api/megasena",
         3: "https://servicebus2.caixa.gov.br/portaldeloterias/api/diadesorte",
     }
+    url = url_map[tipo]
+    if concurso:
+        url = f"{url}/{concurso}"
+
     try:
-        url = url_map[tipo]
-        if concurso:
-            url = f"{url}/{concurso}"
-        response = requests.get(url=url, headers=HEADERS_API, timeout=30)
+        response = requests.get(url=url, headers=HEADERS_API, timeout=10)
         response.raise_for_status()
         return response.json()
     except Exception as e:
-        print(f"[obter_resultado_api] tipo={tipo} concurso={concurso}: {e}")
-        return {}
-
+        if silencioso:
+            print(f"[obter_resultado_api] tipo={tipo} concurso={concurso}: {e}")
+            return {}
+        raise
 
 # ---------- Configuração da página ----------
 st.set_page_config(page_title="Sorteio da Sorte", layout="centered")
@@ -290,53 +296,81 @@ with tab2:
     st.subheader("🔍 Consultar resultado de concursos anteriores")
 
     tipo_hist = st.radio("Tipo de jogo", ["LotoFácil", "MegaSena", "Dia de Sorte"], key="hist_tipo", horizontal=True)
+    jogo = {"LotoFácil": 1, "MegaSena": 2, "Dia de Sorte": 3}[tipo_hist]
 
-    if tipo_hist == "LotoFácil":
-        jogo = 1
-    elif tipo_hist == "MegaSena":
-        jogo = 2
+    chave_ult = f"hist_ultimo_{jogo}"
+    chave_erro_ult = f"hist_erro_ult_{jogo}"
+
+    if chave_ult not in st.session_state:
+        try:
+            st.session_state[chave_ult] = int(obter_resultado_api(jogo, silencioso=False)["numero"])
+            st.session_state[chave_erro_ult] = None
+        except Exception as e:
+            st.session_state[chave_ult] = None
+            st.session_state[chave_erro_ult] = f"{type(e).__name__}: {e}"
+
+    ultimo = st.session_state[chave_ult]
+
+    if ultimo is None:
+        st.error("Não foi possível obter o último concurso pelo portal da CAIXA.")
+        st.caption(f"Motivo: {st.session_state[chave_erro_ult]}")
+        st.caption("Se funciona na sua máquina e falha aqui, o bloqueio é de origem: o portal recusa acesso vindo de servidor.")
+        valor_inicial = 1
+        if st.button("🔄 Tentar novamente", key=f"hist_retry_{jogo}"):
+            st.session_state.pop(chave_ult, None)
+            st.session_state.pop(chave_erro_ult, None)
+            st.session_state.pop(f"hist_num_{jogo}", None)
+            st.rerun()
     else:
-        jogo = 3
+        st.caption(f"Último concurso disponível: **{ultimo}**")
+        valor_inicial = ultimo
 
-    resultado = obter_resultado_api(jogo) or {}
-    ultimo_concurso = resultado.get('numero', 1000)
-
-    container = st.container(border=False)
-    with container:
-        col1, col2, col3 = st.columns([1, 1, 1])
-        with col1:
-            num = st.number_input(
-                "Número do concurso",
-                min_value=1,
-                step=1,
-                value=int(ultimo_concurso),
-                format="%d"
-            )
+    col1, col2, col3 = st.columns([1, 1, 1])
+    with col1:
+        num = st.number_input(
+            "Número do concurso",
+            min_value=1,
+            step=1,
+            value=int(valor_inicial),
+            format="%d",
+            key=f"hist_num_{jogo}",
+        )
 
     if st.button("📌 Mostrar resultado do concurso"):
         try:
-            dados = obter_resultado_api(jogo, str(num)) or {}
-
-            tipo_jogo = dados.get("tipoJogo", "").replace("_", " ").title()
-            numero = dados.get("numero", "?")
-            data = dados.get("dataApuracao", "?")
-            st.info(f"### 🧾 {tipo_jogo} - Concurso {numero} em {data}")
-
-            dezenas = dados.get("listaDezenas", [])
-            if dezenas:
-                mostrar_bolas_com_imagem(dezenas)
-            else:
-                st.warning("Números sorteados não disponíveis.")
-
-            if dados.get("tipoJogo") == "DIA_DE_SORTE":
-                mes = dados.get("nomeTimeCoracaoMesSorte")
-                if mes:
-                    st.success(f"📅 Mês da Sorte sorteado\n###### :point_right: {mes.upper()}")
-
-            if dados.get("listaRateioPremio"):
-                mostrar_faixas_premiacao(dados["listaRateioPremio"])
-            else:
-                st.info("Premiação não disponível para esse concurso.")
-
+            st.session_state["hist_dados"] = obter_resultado_api(jogo, str(num), silencioso=False)
+            st.session_state["hist_erro_busca"] = None
         except Exception as e:
-            st.error(f"Erro ao buscar resultado: {e}")
+            st.session_state["hist_dados"] = None
+            st.session_state["hist_erro_busca"] = f"{type(e).__name__}: {e}"
+        st.session_state["hist_dados_tipo"] = jogo
+
+    erro_busca = st.session_state.get("hist_erro_busca")
+    dados = st.session_state.get("hist_dados")
+
+    if erro_busca:
+        st.error("A consulta do concurso falhou.")
+        st.caption(f"Motivo: {erro_busca}")
+    elif dados and st.session_state.get("hist_dados_tipo") == jogo:
+        tipo_jogo = dados.get("tipoJogo", "").replace("_", " ").title()
+        numero = dados.get("numero", "?")
+        data = dados.get("dataApuracao", "?")
+        st.info(f"### 🧾 {tipo_jogo} - Concurso {numero} em {data}")
+
+        dezenas = dados.get("listaDezenas", [])
+        if dezenas:
+            mostrar_bolas_com_imagem(dezenas)
+        else:
+            st.warning("Números sorteados não disponíveis.")
+
+        if dados.get("tipoJogo") == "DIA_DE_SORTE":
+            mes = dados.get("nomeTimeCoracaoMesSorte")
+            if mes:
+                st.success(f"📅 Mês da Sorte sorteado\n###### :point_right: {mes.upper()}")
+
+        if dados.get("listaRateioPremio"):
+            mostrar_faixas_premiacao(dados["listaRateioPremio"])
+        else:
+            st.info("Premiação não disponível para esse concurso.")
+    elif dados:
+        st.info("O resultado guardado é de outro jogo. Clique em Mostrar para consultar este.")
