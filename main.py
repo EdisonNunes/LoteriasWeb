@@ -124,6 +124,32 @@ def mostrar_faixas_premiacao(lista_rateio):
         texto = formatar_premio(faixa)
         st.markdown(f"- {texto}")
 
+MESES_POR_EXTENSO = {
+    "JAN": "Janeiro",
+    "FEV": "Fevereiro",
+    "MAR": "Março",
+    "ABR": "Abril",
+    "MAI": "Maio",
+    "JUN": "Junho",
+    "JUL": "Julho",
+    "AGO": "Agosto",
+    "SET": "Setembro",
+    "OUT": "Outubro",
+    "NOV": "Novembro",
+    "DEZ": "Dezembro",
+}
+
+
+def nome_mes_extenso(mes):
+    """Devolve o mês por extenso a partir de 'FEV', 'fev' ou 'Fevereiro'."""
+    if not mes:
+        return ""
+    limpo = str(mes).replace("\x00", "").strip().upper()
+    if not limpo:
+        return ""
+    if limpo in MESES_POR_EXTENSO:
+        return MESES_POR_EXTENSO[limpo]
+    return limpo.title()
 
 # ---------- Fontes de resultado ----------
 CHAVES_JOGO = {1: "lotofacil", 2: "megasena", 3: "diadesorte"}
@@ -445,10 +471,10 @@ if secao == opcoes_aba[1]:
             st.warning("Números sorteados não disponíveis.")
 
         if dados.get("tipoJogo") == "DIA_DE_SORTE":
-            mes = (dados.get("nomeTimeCoracaoMesSorte") or "").replace("\x00", "").strip()
-            if mes:
-                st.success(f"📅 Mês da Sorte sorteado\n###### :point_right: {mes.upper()}")
-
+            mes_extenso = nome_mes_extenso(dados.get("nomeTimeCoracaoMesSorte"))
+            if mes_extenso:
+                st.success(f"📅 Mês da Sorte sorteado\n\n## 🎯 {mes_extenso}")
+                
         if dados.get("listaRateioPremio"):
             mostrar_faixas_premiacao(dados["listaRateioPremio"])
         else:
