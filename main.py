@@ -2,7 +2,6 @@
 # pip install pillow
 # pip install openpyxl
 # pip install beautifulsoup4
-
 import glob
 import os
 import random
@@ -47,14 +46,12 @@ def mostrar_bolas_com_imagem(lista_numeros, caminho_fotos="Fotos", colunas_por_l
                 img_reduzida = img.resize((80, 80))
                 st.image(img_reduzida)
 
-
 def FormataValor(valor, data=None):
     try:
         valor = float(valor.replace(",", "."))
         return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     except Exception:
         return valor
-
 
 def encontrar_arquivos_combina(pasta_destino):
     try:
@@ -63,7 +60,6 @@ def encontrar_arquivos_combina(pasta_destino):
     except Exception as e:
         st.error(f"Erro ao buscar arquivos: {e}")
         return []
-
 
 def obter_linha_eficiente(linha, caminho_arquivo):
     try:
@@ -75,40 +71,31 @@ def obter_linha_eficiente(linha, caminho_arquivo):
         st.error(f"Erro ao ler linha {linha} de {caminho_arquivo}: {e}")
         return None
 
-
 def sorteio_orientado(tipo, qtd, total_linhas=None):
     try:
         if tipo == 2:
             return None, None  # MegaSena não tem base de combinações
         if total_linhas is None:
             return None, None  # evita depender de contagem dinâmica
-
         linha_aleatoria = random.randint(0, total_linhas - 1)
         planilha, linha = divmod(linha_aleatoria, 100000)
         nome_arquivo = 'Combina_' + str(planilha + 1).zfill(3) + '.xlsx'
-
         if tipo == 1:
             caminho_arquivo = os.path.join('Combinacoes', 'LotoFacil', nome_arquivo)
         if tipo == 3:
             caminho_arquivo = os.path.join('Combinacoes', 'DiaSorte', nome_arquivo)
-
         if linha < 2:
             linha = 2
-
         df = pd.read_excel(caminho_arquivo, skiprows=linha - 2, nrows=1, engine="openpyxl")
         print(df, linha_aleatoria, linha)
-
         numeros = df.iloc[0].tolist()
         numeros = [int(n) for n in numeros if pd.notna(n)]
-
         formatado = f"{linha_aleatoria:,}"
         formatado = formatado.replace(",", ".")
-
         return numeros, formatado
     except Exception as e:
         print("Erro no sorteio orientado:", e)
         return None, None
-
 
 def gerar_numeros_simples(tipo, qtd):
     if tipo == 1:
@@ -118,7 +105,6 @@ def gerar_numeros_simples(tipo, qtd):
     else:
         max_n = 31
     return sorted(random.sample(range(1, max_n + 1), int(qtd)))
-
 
 def formatar_premio(premio):
     try:
@@ -132,7 +118,6 @@ def formatar_premio(premio):
     except Exception as e:
         return f"Erro ao formatar: {e}"
 
-
 def mostrar_faixas_premiacao(lista_rateio):
     st.subheader("🎁 Faixas de premiação")
     for faixa in lista_rateio:
@@ -140,29 +125,116 @@ def mostrar_faixas_premiacao(lista_rateio):
         st.markdown(f"- {texto}")
 
 
-def obter_resultado_api(tipo, concurso=None, silencioso=True):
-    """Consulta a API da CAIXA.
-    silencioso=True (padrão): devolve {} em caso de falha.
-    silencioso=False: levanta a exceção com o motivo real (status HTTP, timeout).
-    """
-    url_map = {
-        1: "https://servicebus2.caixa.gov.br/portaldeloterias/api/lotofacil",
-        2: "https://servicebus2.caixa.gov.br/portaldeloterias/api/megasena",
-        3: "https://servicebus2.caixa.gov.br/portaldeloterias/api/diadesorte",
-    }
-    url = url_map[tipo]
-    if concurso:
-        url = f"{url}/{concurso}"
+# ---------- Fontes de resultado ----------
+CHAVES_JOGO = {1: "lotofacil", 2: "megasena", 3: "diadesorte"}
+TIPOS_JOGO = {1: "LOTO_FACIL", 2: "MEGA_SENA", 3: "DIA_DE_SORTE"}
 
-    try:
-        response = requests.get(url=url, headers=HEADERS_API, timeout=10)
-        response.raise_for_status()
-        return response.json()
-    except Exception as e:
-        if silencioso:
-            print(f"[obter_resultado_api] tipo={tipo} concurso={concurso}: {e}")
-            return {}
-        raise
+def _iso_para_br(data_iso):
+    """Converte '2026-12-06' em '06/12/2026'. Devolve o original se não casar."""
+    if isinstance(data_iso, str) and len(data_iso) == 10 and data_iso[4] == "-":
+        ano, mes, dia = data_iso.split("-")
+        return f"{dia}/{mes}/{ano}"
+    return data_iso or ""
+
+def _normaliza_lotoquant(bruto, tipo):
+    d = bruto.get("dados") or {}
+    numero = d.get("concurso")
+    if not numero:
+        raise ValueError("resposta sem o campo concurso")
+
+    premios = []
+    for p in d.get("premios") or []:
+        faixa = p.get("faixa")
+        descricao = "Mês da Sorte" if (tipo == 3 and faixa == 5) else f"{faixa} acertos"
+        premios.append({
+            "descricaoFaixa": descricao,
+            "faixa": faixa,
+            "numeroDeGanhadores": p.get("ganhadores") or 0,
+            "valorPremio": (p.get("valor_centavos") or 0) / 100.0,
+        })
+
+    return {
+        "numero": numero,
+        "dataApuracao": _iso_para_br(d.get("data")),
+        "dataProximoConcurso": _iso_para_br(d.get("proxima_data")),
+        "valorEstimadoProximoConcurso": (d.get("premio_estimado_centavos") or 0) / 100.0,
+        "tipoJogo": TIPOS_JOGO[tipo],
+        "listaDezenas": [f"{int(n):02d}" for n in (d.get("dezenas") or [])],
+        "listaRateioPremio": premios,
+        "nomeTimeCoracaoMesSorte": (d.get("extra") or {}).get("mes") or "",
+        "acumulado": d.get("acumulou"),
+    }
+
+def _normaliza_loterias_api(bruto, tipo):
+    numero = bruto.get("concurso")
+    if not numero:
+        raise ValueError("resposta sem o campo concurso")
+
+    premios = []
+    for p in bruto.get("premiacoes") or []:
+        premios.append({
+            "descricaoFaixa": p.get("descricao") or f"Faixa {p.get('faixa')}",
+            "faixa": p.get("faixa"),
+            "numeroDeGanhadores": p.get("ganhadores") or 0,
+            "valorPremio": p.get("valorPremio") or 0.0,
+        })
+
+    return {
+        "numero": numero,
+        "dataApuracao": bruto.get("data") or "",
+        "dataProximoConcurso": bruto.get("dataProximoConcurso") or "",
+        "valorEstimadoProximoConcurso": bruto.get("valorEstimadoProximoConcurso") or 0.0,
+        "tipoJogo": TIPOS_JOGO[tipo],
+        "listaDezenas": [f"{int(n):02d}" for n in (bruto.get("dezenas") or [])],
+        "listaRateioPremio": premios,
+        "nomeTimeCoracaoMesSorte": bruto.get("mesSorte") or "",
+        "acumulado": bruto.get("acumulou"),
+    }
+
+def obter_resultado_api(tipo, concurso=None, silencioso=True):
+    """Busca um resultado tentando, nesta ordem: CAIXA, LOTOQUANT e loterias-api.
+
+    A CAIXA recusa requisição vinda de servidor (403), então na nuvem a resposta
+    vem das fontes seguintes. As três devolvem o mesmo dicionário, com os nomes
+    de campo que a interface já usa.
+    """
+    chave = CHAVES_JOGO[tipo]
+
+    fontes = []
+    if not st.session_state.get("caixa_bloqueada", False):
+        base = f"https://servicebus2.caixa.gov.br/portaldeloterias/api/{chave}"
+        fontes.append(("CAIXA", (base + f"/{concurso}") if concurso else base, None))
+
+    base = f"https://lotoquant.com.br/v1/resultados/{chave}"
+    fontes.append(("LOTOQUANT", (base + f"/{concurso}") if concurso else base, _normaliza_lotoquant))
+
+    base = f"https://loteriascaixa-api.herokuapp.com/api/{chave}"
+    fontes.append(("loterias-api", (base + f"/{concurso}") if concurso else base + "/latest", _normaliza_loterias_api))
+
+    erros = []
+    for nome, url, normalizador in fontes:
+        try:
+            resposta = requests.get(url=url, headers=HEADERS_API, timeout=10)
+            resposta.raise_for_status()
+            bruto = resposta.json()
+            dados = bruto if normalizador is None else normalizador(bruto, tipo)
+        except Exception as e:
+            erros.append(f"{nome}: {type(e).__name__}: {e}")
+            if nome == "CAIXA" and "403" in str(e):
+                st.session_state["caixa_bloqueada"] = True
+            continue
+
+        if dados.get("numero"):
+            st.session_state["resultado_fonte"] = nome
+            return dados
+
+        erros.append(f"{nome}: resposta sem número de concurso")
+
+    if silencioso:
+        print("[obter_resultado_api] " + " | ".join(erros))
+        return {}
+    raise RuntimeError(" | ".join(erros))
+
 
 # ---------- Configuração da página ----------
 st.set_page_config(page_title="Sorteio da Sorte", layout="centered")
@@ -192,7 +264,7 @@ if not st.session_state.get("precos_carregados", False):
     atualizado_em = precos_atualizado_em()
     if atualizado_em:
         st.caption(f"Tabela de preços: referência de {atualizado_em}")
-        
+
     if erros_precos:
         st.warning(
             "Não foi possível ler a tabela de preços da CAIXA para: "
@@ -206,11 +278,19 @@ st.title("🎯 LOTERIAS NUNES 🎯")
 if "tempos_anteriores" not in st.session_state:
     st.session_state.tempos_anteriores = {1: 200.0, 2: 1.0, 3: 200.0}
 
-tab1, tab2 = st.tabs(["🔢 Sortear", "📅 Histórico de Resultados"])
+# st.tabs só aceita key/default a partir da 1.50; aqui a seção é controlada
+# por um radio com key, que preserva a aba ativa entre reruns em qualquer versão.
+opcoes_aba = ["🔢 Sortear", "📅 Histórico de Resultados"]
+secao = st.radio(
+    "Seção",
+    opcoes_aba,
+    horizontal=True,
+    key="secao_ativa",
+    label_visibility="collapsed",
+)
 
-with tab1:
+if secao == opcoes_aba[0]:
     tipo_jogo = st.radio("Escolha o tipo de jogo", ["LotoFácil", "MegaSena", "Dia de Sorte"], horizontal=True)
-
     if tipo_jogo == "LotoFácil":
         tipo = 1
         opcoes = opcoes_LotoFacil
@@ -242,7 +322,6 @@ with tab1:
     resultado = obter_resultado_api(tipo) or {}
     data_prox = resultado.get('dataProximoConcurso', 'N/D')
     valor_estimado = FormataValor(str(resultado.get('valorEstimadoProximoConcurso', 0)), data_prox)
-
     texto = f'Data do Sorteio 👉 {data_prox}'
     st.markdown(f'<div style="text-align: left; color: lightgray;"><h5>{texto}</h5></div>', unsafe_allow_html=True)
 
@@ -274,7 +353,6 @@ with tab1:
         with st.spinner("Processando sorteio..."):
             if (int(tipo) == 1 and int(qtd) == 15) or (int(tipo) == 3 and int(qtd) == 7):
                 numeros, aposta = sorteio_orientado(tipo, qtd, total_linhas=TOTAL_LINHAS_PRECALCULADAS.get(tipo))
-
                 if not numeros:
                     numeros = gerar_numeros_simples(tipo, qtd)
                     bolas_placeholder.markdown("### 🎯 Números sorteados:")
@@ -292,7 +370,7 @@ with tab1:
                 mes_nome = MES[mes_sorteado - 1]
                 mes_placeholder.success(f"📅 Mês da Sorte sorteado\n###### :point_right: {mes_nome}")
 
-with tab2:
+if secao == opcoes_aba[1]:
     st.subheader("🔍 Consultar resultado de concursos anteriores")
 
     tipo_hist = st.radio("Tipo de jogo", ["LotoFácil", "MegaSena", "Dia de Sorte"], key="hist_tipo", horizontal=True)
@@ -312,17 +390,20 @@ with tab2:
     ultimo = st.session_state[chave_ult]
 
     if ultimo is None:
-        st.error("Não foi possível obter o último concurso pelo portal da CAIXA.")
+        st.error("Não foi possível obter o último concurso em nenhuma das fontes.")
         st.caption(f"Motivo: {st.session_state[chave_erro_ult]}")
-        st.caption("Se funciona na sua máquina e falha aqui, o bloqueio é de origem: o portal recusa acesso vindo de servidor.")
         valor_inicial = 1
         if st.button("🔄 Tentar novamente", key=f"hist_retry_{jogo}"):
-            st.session_state.pop(chave_ult, None)
-            st.session_state.pop(chave_erro_ult, None)
-            st.session_state.pop(f"hist_num_{jogo}", None)
+            for k in (chave_ult, chave_erro_ult, f"hist_num_{jogo}", "caixa_bloqueada",
+                      "hist_dados", "hist_erro_busca"):
+                st.session_state.pop(k, None)
             st.rerun()
     else:
-        st.caption(f"Último concurso disponível: **{ultimo}**")
+        rotulos = {"CAIXA": "portal da CAIXA", "LOTOQUANT": "LOTOQUANT", "loterias-api": "loterias-api"}
+        fonte = st.session_state.get("resultado_fonte", "CAIXA")
+        st.caption(f"Último concurso disponível: **{ultimo}** — fonte: {rotulos.get(fonte, fonte)}")
+        if fonte == "LOTOQUANT":
+            st.caption("Dados por [LOTOQUANT](https://lotoquant.com.br)")
         valor_inicial = ultimo
 
     col1, col2, col3 = st.columns([1, 1, 1])
@@ -364,7 +445,7 @@ with tab2:
             st.warning("Números sorteados não disponíveis.")
 
         if dados.get("tipoJogo") == "DIA_DE_SORTE":
-            mes = dados.get("nomeTimeCoracaoMesSorte")
+            mes = (dados.get("nomeTimeCoracaoMesSorte") or "").replace("\x00", "").strip()
             if mes:
                 st.success(f"📅 Mês da Sorte sorteado\n###### :point_right: {mes.upper()}")
 
